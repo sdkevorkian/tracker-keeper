@@ -19,6 +19,7 @@ export default function backupCases(test: AcceptanceTest) {
       await stitcher.backsUp({ withChartPdfs: true })
       await stitcher.movesToANewComputer()
       await stitcher.restoresTheBackup()
+      await stitcher.goesToYourCharts()
 
       await stitcher.seesChartsListed(['Autumn Fox', 'Winter Owl'])
       await stitcher.seesProjectsListed('Winter Owl', [{ name: 'Owl for Mum', percentDone: 40 }])
@@ -40,6 +41,7 @@ export default function backupCases(test: AcceptanceTest) {
       await stitcher.backsUp()
       await stitcher.movesToANewComputer()
       await stitcher.restoresTheBackup()
+      await stitcher.goesToYourCharts()
 
       await stitcher.opensProject('Winter Owl')
       await stitcher.seesPercentDone(20)
@@ -57,6 +59,7 @@ export default function backupCases(test: AcceptanceTest) {
       await stitcher.backsUp()
       await stitcher.movesToANewComputer()
       await stitcher.restoresTheBackup()
+      await stitcher.goesToYourCharts()
       await stitcher.opensChart('Winter Owl')
 
       await stitcher.triesToReattachSourcePdf(fox)
@@ -79,6 +82,7 @@ export default function backupCases(test: AcceptanceTest) {
 
       await stitcher.isAskedToConfirmRestoring({ charts: 1, projects: 1 })
       await stitcher.cancelsRestoring()
+      await stitcher.goesToYourCharts()
       await stitcher.seesChartsListed(['Autumn Fox', 'Winter Owl'])
     },
   )
@@ -92,6 +96,7 @@ export default function backupCases(test: AcceptanceTest) {
       await stitcher.importsChart(fox)
 
       await stitcher.restoresTheBackup()
+      await stitcher.goesToYourCharts()
 
       await stitcher.seesChartsListed(['Winter Owl'])
     },
@@ -108,6 +113,7 @@ export default function backupCases(test: AcceptanceTest) {
       await stitcher.triesToRestoreABackupFromANewerVersion()
 
       await stitcher.isToldTheBackupIsFromANewerVersion()
+      await stitcher.goesToYourCharts()
       await stitcher.seesChartsListed(['Autumn Fox', 'Winter Owl'])
     },
   )

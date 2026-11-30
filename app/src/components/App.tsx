@@ -17,7 +17,7 @@ import { ChartView } from './ChartView.tsx'
 import { DeleteButton } from './DeleteButton.tsx'
 import { ImportedBeforeDialog } from './ImportedBeforeDialog.tsx'
 import { RenameChartButton } from './RenameChartButton.tsx'
-import { chartHref, goTo, projectHref, useRoute, yourChartsHref } from './route.ts'
+import { backupHref, chartHref, goTo, projectHref, useRoute, yourChartsHref } from './route.ts'
 import { ShortcutHelp } from './ShortcutHelp.tsx'
 import { isTextField } from './shortcuts.ts'
 import './App.css'
@@ -116,6 +116,9 @@ function App({ workspace }: { workspace: Workspace }) {
         <div className="app-header">
           <h1>tracker-keeper</h1>
           <div className="app-header-actions">
+            <a className="button" href={backupHref}>
+              Back up and restore
+            </a>
             <button type="button" className="button" onClick={() => setShowingShortcuts(true)}>
               Keyboard shortcuts
             </button>
@@ -165,16 +168,22 @@ function App({ workspace }: { workspace: Workspace }) {
             <ChartPage chart={state.charts.get(route.chartId)} workspace={workspace} attempt={attempt} />
           ) : route.page === 'project' ? (
             <ProjectPage project={state.projects.get(route.projectId)} state={state} workspace={workspace} />
-          ) : (
+          ) : route.page === 'backup' ? (
             <>
-              <ChartLibrary
-                charts={listedCharts(state)}
-                onRename={(chartId, title) => workspace.renameChart(chartId, title)}
-                onDelete={(chartId) => attempt(() => workspace.deleteChart(chartId))}
-                onDeleteProject={(projectId) => attempt(() => workspace.deleteProject(projectId))}
-              />
+              <div className="chart-page-actions">
+                <a className="button" href={yourChartsHref}>
+                  Your charts
+                </a>
+              </div>
               <BackupAndRestore workspace={workspace} />
             </>
+          ) : (
+            <ChartLibrary
+              charts={listedCharts(state)}
+              onRename={(chartId, title) => workspace.renameChart(chartId, title)}
+              onDelete={(chartId) => attempt(() => workspace.deleteChart(chartId))}
+              onDeleteProject={(projectId) => attempt(() => workspace.deleteProject(projectId))}
+            />
           ))}
       </main>
     </>

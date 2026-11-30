@@ -259,9 +259,9 @@ export interface Driver {
   fitChart(using: Extract<ViewControl, 'buttons' | 'keyboard'>): Promise<void>
   /** Drags the chart left, which brings stitches from its right into view. */
   dragChartLeft(): Promise<void>
-  /** Backs up from Your charts, with or without chart PDFs, returning the backup file. */
+  /** Backs up from the Back up and restore page, with or without chart PDFs, returning the backup file. */
   backUp(includeChartPdfs: boolean): Promise<Uint8Array>
-  /** Picks a backup to restore from Your charts, stopping where the app asks to confirm. Returns why the app refused it, if it did. */
+  /** Picks a backup to restore from the Back up and restore page, stopping where the app asks to confirm. Returns why the app refused it, if it did. */
   startRestoring(backup: Uint8Array): Promise<string | undefined>
   /** The text of the restore confirmation on screen. */
   restoreConfirmation(): Promise<string>

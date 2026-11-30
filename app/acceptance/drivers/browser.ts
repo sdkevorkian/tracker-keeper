@@ -642,7 +642,7 @@ export class BrowserDriver implements Driver {
   }
 
   async backUp(includeChartPdfs: boolean) {
-    await this.toYourCharts()
+    await this.toBackupPage()
     await this.page.getByRole('button', { name: 'Back up', exact: true }).click()
     const dialog = this.page.getByRole('dialog', { name: 'Back up' })
     await dialog.getByRole('checkbox', { name: 'Include chart PDFs' }).setChecked(includeChartPdfs)
@@ -652,7 +652,7 @@ export class BrowserDriver implements Driver {
   }
 
   async startRestoring(backup: Uint8Array) {
-    await this.toYourCharts()
+    await this.toBackupPage()
     const fileChooser = this.page.waitForEvent('filechooser')
     await this.page.getByRole('button', { name: 'Restore from backup' }).click()
     await (await fileChooser).setFiles(await onDisk(backup, 'backup.zip'))
@@ -709,10 +709,9 @@ export class BrowserDriver implements Driver {
     return (await refusal.isVisible()) ? ((await refusal.textContent()) ?? '') : undefined
   }
 
-  /** Goes to Your charts, unless the stitcher is there already. */
-  private async toYourCharts() {
-    const link = this.page.getByRole('link', { name: 'Your charts' })
-    if (await link.isVisible()) await link.click()
+  /** Goes to the Back up and restore page, from the link every page has. */
+  private async toBackupPage() {
+    await this.page.getByRole('link', { name: 'Back up and restore' }).click()
     await expect(this.backupSection()).toBeVisible()
   }
 

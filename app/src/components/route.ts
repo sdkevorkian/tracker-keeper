@@ -6,8 +6,11 @@ export type Route =
   | { page: 'your charts' }
   | { page: 'chart'; chartId: string }
   | { page: 'project'; projectId: string }
+  | { page: 'backup' }
 
 export const yourChartsHref = '#/'
+
+export const backupHref = '#/backup'
 
 export function chartHref(chartId: string) {
   return `#/charts/${encodeURIComponent(chartId)}`
@@ -18,6 +21,7 @@ export function projectHref(projectId: string) {
 }
 
 function routeOf(hash: string): Route {
+  if (hash === backupHref) return { page: 'backup' }
   const chart = /^#\/charts\/([^/]+)$/.exec(hash)
   if (chart) return { page: 'chart', chartId: decodeURIComponent(chart[1]) }
   const project = /^#\/projects\/([^/]+)$/.exec(hash)

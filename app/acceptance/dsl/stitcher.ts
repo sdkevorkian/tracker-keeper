@@ -596,7 +596,7 @@ export class Stitcher {
     ok(longest <= LONGEST_SMOOTH_FRAME_MS, `Panning and zooming blocked the page for ${Math.round(longest)} ms`)
   }
 
-  /** Backs up from Your charts. Without chart PDFs by default, as the app offers. */
+  /** Backs up from the Back up and restore page. Without chart PDFs by default, as the app offers. */
   async backsUp({ withChartPdfs = false }: { withChartPdfs?: boolean } = {}) {
     this.backup = await this.driver.backUp(withChartPdfs)
   }
