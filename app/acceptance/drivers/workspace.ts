@@ -1,6 +1,8 @@
 // Reaches the app through the headless Workspace, in-process.
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb'
+import type { Backup } from '../../src/workspace/backup.ts'
 import {
+  hasSourcePdf,
   listCharts,
   listProjects,
   openWorkspace,
@@ -42,6 +44,9 @@ export class WorkspaceDriver implements Driver {
     'projects',
     'legend panel',
     'project display styles',
+    'backup',
+    'new computer',
+    'reattach',
   ])
   /** In memory, and kept across reloads like the browser's. */
   private database = { indexedDB: new IDBFactory(), IDBKeyRange }
@@ -53,6 +58,8 @@ export class WorkspaceDriver implements Driver {
   private importedIds: string[] = []
   /** A PDF imported before, while the app asks what to do with it. */
   private importingAgain?: { bytes: Uint8Array; ids: string[] }
+  /** A backup read and checked, while the app asks to confirm restoring it. */
+  private confirmingRestore?: Backup
 
   async importPdf(bytes: Uint8Array, titles?: string[]) {
     const workspace = await this.open()
@@ -436,5 +443,60 @@ export class WorkspaceDriver implements Driver {
 
   async shortcutButtonFocused(): Promise<never> {
     throw new Error('The Workspace driver has no shortcut help')
+  }
+
+  async backUp(includeChartPdfs: boolean) {
+    return (await this.open()).backUp({ includeSourcePdfs: includeChartPdfs })
+  }
+
+  async startRestoring(backup: Uint8Array) {
+    const workspace = await this.open()
+    await this.goToYourCharts()
+    try {
+      this.confirmingRestore = await workspace.readBackup(backup)
+      return undefined
+    } catch (refused) {
+      return (refused as Error).message
+    }
+  }
+
+  async restoreConfirmation(): Promise<string> {
+    throw new Error('The Workspace driver has no confirmation to read')
+  }
+
+  async confirmRestore() {
+    const backup = this.restoring()
+    this.confirmingRestore = undefined
+    await this.workspace.restore(backup)
+  }
+
+  async cancelRestore() {
+    this.restoring()
+    this.confirmingRestore = undefined
+  }
+
+  /** The backup the app is asking to confirm restoring. */
+  private restoring() {
+    if (!this.confirmingRestore) throw new Error('The app is not asking to confirm a restore')
+    return this.confirmingRestore
+  }
+
+  async moveToNewComputer() {
+    await this.reload()
+    this.confirmingRestore = undefined
+    this.database = { indexedDB: new IDBFactory(), IDBKeyRange }
+  }
+
+  async sourcePdfStored() {
+    return hasSourcePdf(this.workspace.state, this.chart())
+  }
+
+  async reattachSourcePdf(bytes: Uint8Array) {
+    try {
+      await this.workspace.reattachSourcePdf(this.chart().id, bytes)
+      return undefined
+    } catch (refused) {
+      return (refused as Error).message
+    }
   }
 }

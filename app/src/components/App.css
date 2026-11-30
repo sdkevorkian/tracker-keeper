@@ -396,3 +396,33 @@ kbd {
   font: inherit;
   font-size: 0.9em;
 }
+
+.backup {
+  margin-top: 40px;
+}
+
+.backup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.dialog-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.source-pdf-missing {
+  align-self: center;
+  font-style: italic;
+}
+
+.backup-help {
+  padding-left: 20px;
+}
+
+.backup-help li {
+  margin-bottom: 4px;
+}

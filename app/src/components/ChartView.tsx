@@ -22,6 +22,7 @@ import { DISPLAY_STYLES, DONE, NOT_DONE, type DisplayStyle } from '../workspace/
 import { stitchesLeft } from '../workspace/workspace.ts'
 import { isTextField } from './shortcuts.ts'
 import { LegendPanel, threadsOf } from './LegendPanel.tsx'
+import { ReattachSourcePdf } from './ReattachSourcePdf.tsx'
 
 /** Drawn while symbols are being cut from the source PDF: every entry's built-in symbol. */
 const NO_SYMBOL_IMAGES: SymbolImages = new Map()
@@ -52,6 +53,10 @@ interface ChartViewProps {
   sourcePdf: () => Promise<Uint8Array>
   /** Opens the source PDF at the page covering the view, or at its start when no page does. */
   onViewSourcePdf: (page: number | undefined) => void
+  /** Whether the source PDF is stored here. When it isn't, the stitcher is offered to reattach it in place of viewing it. */
+  sourcePdfStored: boolean
+  /** Stores the source PDF again. Rejects a file that isn't it. */
+  onReattachSourcePdf: (bytes: Uint8Array) => Promise<void>
   /** In a project, how stitches are marked. Without it the chart is only viewed. */
   marking?: Marking
   /** What the view is saved under, so reopening this page shows the chart zoomed and panned as it was. */
@@ -80,6 +85,8 @@ export function ChartView({
   chart,
   sourcePdf,
   onViewSourcePdf,
+  sourcePdfStored,
+  onReattachSourcePdf,
   marking,
   viewKey,
   displayStyle: style,
@@ -95,7 +102,9 @@ export function ChartView({
   // The legend entry highlighted, numbered from 1 as in the chart's cells. Only while the page is open.
   const [highlighted, setHighlighted] = useState<number>()
   // Undefined while they're being cut.
-  const [symbols, setSymbols] = useState<SymbolImages>()
+  const [cutSymbols, setSymbols] = useState<SymbolImages>()
+  // Without a source PDF to cut them from, built-in symbols stand in for them all.
+  const symbols = sourcePdfStored ? cutSymbols : NO_SYMBOL_IMAGES
   const [pointerMode, setPointerMode] = useState<PointerMode>('mark')
   const [cursor, setCursor] = useState<CellPosition>(() => loadCursor(viewKey, chart) ?? { column: 0, row: 0 })
   // Drawn from state, but read by the pointer handlers from the ref, since a quick click's
@@ -134,9 +143,11 @@ export function ChartView({
   }, [highlighted])
 
   // Cut each legend entry's symbol from the source PDF. If that fails, built-in symbols stand in for them all.
-  // The chart view is keyed by chart, so this runs once per chart opened.
+  // The chart view is keyed by chart, so this runs once per chart opened, and again once its source PDF is reattached.
   useEffect(() => {
     let current = true
+    // Not before it's reattached, when it would only fail.
+    if (!sourcePdfStored) return
     sourcePdf()
       .then((pdf) => cutSymbolImages(pdf, chart.legend))
       .catch(() => NO_SYMBOL_IMAGES)
@@ -144,7 +155,7 @@ export function ChartView({
     return () => {
       current = false
     }
-  }, [chart.legend, sourcePdf])
+  }, [chart.legend, sourcePdf, sourcePdfStored])
 
   // Saved on every change, which is cheap, so a reload straight after panning or moving the cursor still finds them.
   useEffect(() => saveView(viewKey, movedViewport), [viewKey, movedViewport])
@@ -236,13 +247,17 @@ export function ChartView({
   return (
     <>
       <div className="chart-toolbar">
-        <button
-          type="button"
-          className="button"
-          onClick={() => onViewSourcePdf(pageForView(viewport, size, chart.source.pages))}
-        >
-          View source PDF
-        </button>
+        {sourcePdfStored ? (
+          <button
+            type="button"
+            className="button"
+            onClick={() => onViewSourcePdf(pageForView(viewport, size, chart.source.pages))}
+          >
+            View source PDF
+          </button>
+        ) : (
+          <ReattachSourcePdf onReattach={onReattachSourcePdf} />
+        )}
         <button type="button" className="button" onClick={() => setViewport(zoomAt(viewport, ZOOM_STEP, centre))}>
           Zoom in
         </button>

@@ -1,6 +1,7 @@
 // Turns each PDF page into neutral primitives for the parser. It knows about
 // pdf.js and nothing about charts, so another engine could replace it.
 import { getDocument, OPS } from 'pdfjs-dist'
+import { MAX_PAGES } from '../pdfFile.ts'
 
 export interface Box {
   x0: number
@@ -233,9 +234,6 @@ function readPath(data: ArrayLike<number>, ctm: Matrix): PathCommand[] {
   }
   return commands
 }
-
-/** Far more pages than any chart PDF, so a PDF claiming more can't keep import busy for ages. */
-const MAX_PAGES = 500
 
 export async function extractPdf(bytes: Uint8Array, signal?: AbortSignal): Promise<PdfPrimitives> {
   const loading = getDocument({

@@ -61,3 +61,13 @@ _Avoid_: Correction, override, edit
 **Substitution**:
 In one project, stitching every cell of a legend entry with a different thread from the one the legend names (for example, using 3866 because 3865 isn't on hand). The cells and symbol stay the same.
 _Avoid_: Swap, replacement, adjustment
+
+## Keeping charts safe
+
+**Backup**:
+One file holding every chart and project, with their progress and the display style used most recently, and the source PDFs when the stitcher includes them. **Restoring** one replaces everything stored in the browser, so it also moves a stitcher's charts to another computer.
+_Avoid_: Export, save file, archive
+
+**Reattach**:
+Giving a chart back its source PDF after a restore left it out, by picking the PDF it was imported from. Only that PDF, told by its SHA-256, is accepted, and it serves every chart imported from it.
+_Avoid_: Re-import, upload
