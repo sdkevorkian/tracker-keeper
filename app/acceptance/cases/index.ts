@@ -1,4 +1,5 @@
 // Every acceptance case file. Each runner registers all of them against its driver.
+import backupCases from './backup.ts'
 import displayStyleCases from './displayStyles.ts'
 import importCases from './import.ts'
 import legendCases from './legend.ts'
@@ -21,4 +22,5 @@ export const cases = [
   projectCases,
   legendPanelCases,
   shortcutHelpCases,
+  backupCases,
 ]

@@ -1,5 +1,5 @@
 // Reaches the app the way a stitcher does: the built app in Chromium.
-import { mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, type Page } from '@playwright/test'
@@ -61,6 +61,10 @@ export class BrowserDriver implements Driver {
     'legend panel',
     'project display styles',
     'highlight',
+    'backup',
+    'restore confirmation',
+    'new computer',
+    'reattach',
   ])
 
   private page: Page
@@ -636,4 +640,93 @@ export class BrowserDriver implements Driver {
   private chart() {
     return this.page.getByRole('img', { name: /^Chart\b/ })
   }
+
+  async backUp(includeChartPdfs: boolean) {
+    await this.toBackupPage()
+    await this.page.getByRole('button', { name: 'Back up', exact: true }).click()
+    const dialog = this.page.getByRole('dialog', { name: 'Back up' })
+    await dialog.getByRole('checkbox', { name: 'Include chart PDFs' }).setChecked(includeChartPdfs)
+    const download = this.page.waitForEvent('download')
+    await dialog.getByRole('button', { name: 'Download backup' }).click()
+    return new Uint8Array(await readFile(await (await download).path()))
+  }
+
+  async startRestoring(backup: Uint8Array) {
+    await this.toBackupPage()
+    const fileChooser = this.page.waitForEvent('filechooser')
+    await this.page.getByRole('button', { name: 'Restore from backup' }).click()
+    await (await fileChooser).setFiles(await onDisk(backup, 'backup.zip'))
+    const refusal = this.backupSection().getByRole('alert')
+    await expect(this.restoreDialog().or(refusal)).toBeVisible()
+    return (await refusal.isVisible()) ? ((await refusal.textContent()) ?? '') : undefined
+  }
+
+  async restoreConfirmation() {
+    return (await this.restoreDialog().textContent()) ?? ''
+  }
+
+  async confirmRestore() {
+    await this.restoreDialog().getByRole('button', { name: 'Restore', exact: true }).click()
+    await expect(
+      this.backupSection()
+        .getByRole('status')
+        .filter({ hasText: /^Restored/ }),
+    ).toBeVisible()
+  }
+
+  async cancelRestore() {
+    await this.restoreDialog().getByRole('button', { name: 'Cancel', exact: true }).click()
+    await expect(this.restoreDialog()).toBeHidden()
+  }
+
+  async moveToNewComputer() {
+    await expect(this.page.locator('html')).not.toHaveAttribute('data-saving')
+    // The app closes its database when asked to, so it can be deleted while the page is open.
+    await this.page.evaluate(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          localStorage.clear()
+          const request = indexedDB.deleteDatabase('tracker-keeper')
+          request.onsuccess = () => resolve()
+          request.onerror = () => reject(request.error)
+        }),
+    )
+    await this.open()
+  }
+
+  async sourcePdfStored() {
+    await expect(this.chart()).toBeVisible()
+    return this.page.getByRole('button', { name: 'View source PDF' }).isVisible()
+  }
+
+  async reattachSourcePdf(bytes: Uint8Array) {
+    const fileChooser = this.page.waitForEvent('filechooser')
+    await this.page.getByRole('button', { name: 'Reattach source PDF' }).click()
+    await (await fileChooser).setFiles(await onDisk(bytes, 'chart.pdf'))
+    const viewable = this.page.getByRole('button', { name: 'View source PDF' })
+    const refusal = this.page.getByRole('alert')
+    await expect(viewable.or(refusal)).toBeVisible()
+    return (await refusal.isVisible()) ? ((await refusal.textContent()) ?? '') : undefined
+  }
+
+  /** Goes to the Back up and restore page, from the link every page has. */
+  private async toBackupPage() {
+    await this.page.getByRole('link', { name: 'Back up and restore' }).click()
+    await expect(this.backupSection()).toBeVisible()
+  }
+
+  private backupSection() {
+    return this.page.getByRole('region', { name: 'Back up and restore' })
+  }
+
+  private restoreDialog() {
+    return this.page.getByRole('dialog', { name: 'Restore this backup?' })
+  }
+}
+
+/** Writes the bytes to a file of their own, to pick from disk like a stitcher's file. */
+async function onDisk(bytes: Uint8Array, name: string) {
+  const file = join(await mkdtemp(join(tmpdir(), 'tracker-keeper-')), name)
+  await writeFile(file, bytes)
+  return file
 }

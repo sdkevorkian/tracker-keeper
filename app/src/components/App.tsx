@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type Ch
 import type { Chart } from '../workspace/chart.ts'
 import type { Project } from '../workspace/project.ts'
 import {
+  hasSourcePdf,
   listCharts,
   listProjects,
   percentDone,
@@ -10,12 +11,13 @@ import {
   type Workspace,
   type WorkspaceState,
 } from '../workspace/workspace.ts'
+import { BackupAndRestore } from './BackupAndRestore.tsx'
 import { ChartLibrary, type ListedChart } from './ChartLibrary.tsx'
 import { ChartView } from './ChartView.tsx'
 import { DeleteButton } from './DeleteButton.tsx'
 import { ImportedBeforeDialog } from './ImportedBeforeDialog.tsx'
 import { RenameChartButton } from './RenameChartButton.tsx'
-import { chartHref, goTo, projectHref, useRoute, yourChartsHref } from './route.ts'
+import { backupHref, chartHref, goTo, projectHref, useRoute, yourChartsHref } from './route.ts'
 import { ShortcutHelp } from './ShortcutHelp.tsx'
 import { isTextField } from './shortcuts.ts'
 import './App.css'
@@ -114,6 +116,9 @@ function App({ workspace }: { workspace: Workspace }) {
         <div className="app-header">
           <h1>tracker-keeper</h1>
           <div className="app-header-actions">
+            <a className="button" href={backupHref}>
+              Back up and restore
+            </a>
             <button type="button" className="button" onClick={() => setShowingShortcuts(true)}>
               Keyboard shortcuts
             </button>
@@ -163,6 +168,15 @@ function App({ workspace }: { workspace: Workspace }) {
             <ChartPage chart={state.charts.get(route.chartId)} workspace={workspace} attempt={attempt} />
           ) : route.page === 'project' ? (
             <ProjectPage project={state.projects.get(route.projectId)} state={state} workspace={workspace} />
+          ) : route.page === 'backup' ? (
+            <>
+              <div className="chart-page-actions">
+                <a className="button" href={yourChartsHref}>
+                  Your charts
+                </a>
+              </div>
+              <BackupAndRestore workspace={workspace} />
+            </>
           ) : (
             <ChartLibrary
               charts={listedCharts(state)}
@@ -187,6 +201,7 @@ function ChartPage({
   attempt: (command: () => void) => void
 }) {
   const chartId = chart?.id
+  const sourcePdfStored = chart !== undefined && hasSourcePdf(workspace.state, chart)
   // The same function while the same chart is open, so its symbols are cut once.
   const sourcePdf = useCallback(() => workspace.sourcePdf(chartId!), [workspace, chartId])
   // Outside a project, a viewing choice for this visit only, starting from the one used most recently.
@@ -227,6 +242,8 @@ function ChartPage({
           chart={chart}
           sourcePdf={sourcePdf}
           onViewSourcePdf={(page) => openSourcePdf(sourcePdf, page)}
+          sourcePdfStored={sourcePdfStored}
+          onReattachSourcePdf={(bytes) => workspace.reattachSourcePdf(chart.id, bytes)}
           displayStyle={displayStyle}
           onDisplayStyle={setDisplayStyle}
         />
@@ -263,6 +280,7 @@ function ProjectPage({
   const chart = project && state.charts.get(project.chartId)
   const projectId = project?.id
   const chartId = chart?.id
+  const sourcePdfStored = chart !== undefined && hasSourcePdf(state, chart)
   const sourcePdf = useCallback(() => workspace.sourcePdf(chartId!), [workspace, chartId])
 
   // Undo and redo from anywhere on the page, but not in a text field, which has its own.
@@ -350,6 +368,8 @@ function ProjectPage({
         chart={chart}
         sourcePdf={sourcePdf}
         onViewSourcePdf={(page) => openSourcePdf(sourcePdf, page)}
+        sourcePdfStored={sourcePdfStored}
+        onReattachSourcePdf={(bytes) => workspace.reattachSourcePdf(chart.id, bytes)}
         displayStyle={project.displayStyle}
         onDisplayStyle={(style) => workspace.setDisplayStyle(project.id, style)}
         marking={{

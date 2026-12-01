@@ -52,6 +52,14 @@ export type Capability =
   | 'highlight'
   /** Opening the list of keyboard shortcuts. */
   | 'shortcut help'
+  /** Backing up to a file, with or without chart PDFs, and restoring from one after confirming. */
+  | 'backup'
+  /** Reading the confirmation a restore asks for, and cancelling it. */
+  | 'restore confirmation'
+  /** Starting again on a new computer, with nothing stored. */
+  | 'new computer'
+  /** Reading whether the chart on screen has its source PDF stored, and reattaching it. */
+  | 'reattach'
 
 /** Stitches the stitcher can see, numbered from 1 like a printed chart's margins. Ends are inclusive. */
 export interface ShownStitches {
@@ -251,4 +259,18 @@ export interface Driver {
   fitChart(using: Extract<ViewControl, 'buttons' | 'keyboard'>): Promise<void>
   /** Drags the chart left, which brings stitches from its right into view. */
   dragChartLeft(): Promise<void>
+  /** Backs up from the Back up and restore page, with or without chart PDFs, returning the backup file. */
+  backUp(includeChartPdfs: boolean): Promise<Uint8Array>
+  /** Picks a backup to restore from the Back up and restore page, stopping where the app asks to confirm. Returns why the app refused it, if it did. */
+  startRestoring(backup: Uint8Array): Promise<string | undefined>
+  /** The text of the restore confirmation on screen. */
+  restoreConfirmation(): Promise<string>
+  confirmRestore(): Promise<void>
+  cancelRestore(): Promise<void>
+  /** Closes the app and opens it on a new computer, where nothing is stored. */
+  moveToNewComputer(): Promise<void>
+  /** Whether the chart on screen has its source PDF stored, so it can be viewed. */
+  sourcePdfStored(): Promise<boolean>
+  /** Reattaches the source PDF of the chart on screen, returning why the app refused the file, if it did. */
+  reattachSourcePdf(bytes: Uint8Array): Promise<string | undefined>
 }

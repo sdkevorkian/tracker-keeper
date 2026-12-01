@@ -1,6 +1,7 @@
 // What a stitcher does and sees, in the glossary's terms. Cases state only what
 // they care about; everything else gets a default here.
 import { deepStrictEqual, ok } from 'node:assert/strict'
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import {
   buildChartPdf,
   type LegendBoxes,
@@ -203,6 +204,19 @@ function chartPdf(...designs: ChartSpec[]) {
 
 const count = ([first, last]: [number, number]) => last - first + 1
 
+/** A backup as a later version of the app might make it: the same, but for a higher format version. */
+function fromNewerVersion(backup: Uint8Array) {
+  const files = unzipSync(backup)
+  const manifest = JSON.parse(strFromU8(files['backup.json']))
+  manifest.formatVersion++
+  files['backup.json'] = strToU8(JSON.stringify(manifest))
+  return zipSync(files)
+}
+
+function counted(n: number, one: string, many: string) {
+  return `${n} ${n === 1 ? one : many}`
+}
+
 export class Stitcher {
   private driver: Driver
   /** What was on screen before the last zoom or drag. */
@@ -213,8 +227,10 @@ export class Stitcher {
   private longestPanOrZoomBlock?: number
   /** The charts the app named when told the last PDF had been imported before. */
   private namedImportedBefore?: string[]
-  /** Why the app refused the last delete the stitcher tried, if it did. */
+  /** Why the app refused the last delete, restore or reattach the stitcher tried, if it did. */
   private refusal?: string
+  /** The backup the stitcher made last. */
+  private backup?: Uint8Array
 
   constructor(driver: Driver) {
     this.driver = driver
@@ -578,6 +594,86 @@ export class Stitcher {
   async sawPanningAndZoomingStaySmooth() {
     const longest = this.longestPanOrZoomBlock!
     ok(longest <= LONGEST_SMOOTH_FRAME_MS, `Panning and zooming blocked the page for ${Math.round(longest)} ms`)
+  }
+
+  /** Backs up from the Back up and restore page. Without chart PDFs by default, as the app offers. */
+  async backsUp({ withChartPdfs = false }: { withChartPdfs?: boolean } = {}) {
+    this.backup = await this.driver.backUp(withChartPdfs)
+  }
+
+  /** Opens the app on a new computer, where nothing is stored yet. */
+  async movesToANewComputer() {
+    await this.driver.moveToNewComputer()
+  }
+
+  /** Restores the backup they made last, confirming when asked. */
+  async restoresTheBackup() {
+    await this.startsRestoringTheBackup()
+    await this.driver.confirmRestore()
+  }
+
+  /** Picks the backup they made last to restore, stopping when asked to confirm. */
+  async startsRestoringTheBackup() {
+    const refusal = await this.driver.startRestoring(this.lastBackup())
+    ok(refusal === undefined, `The app refused the backup: "${refusal}"`)
+  }
+
+  /** The confirmation says how many charts and projects the backup holds, and that what's here now will be lost. */
+  async isAskedToConfirmRestoring({ charts, projects }: { charts: number; projects: number }) {
+    const confirmation = await this.driver.restoreConfirmation()
+    const holds = `${counted(charts, 'chart', 'charts')} and ${counted(projects, 'project', 'projects')}`
+    ok(confirmation.includes(holds), `The confirmation doesn't say the backup holds ${holds}: "${confirmation}"`)
+    ok(/will be lost/.test(confirmation), `The confirmation doesn't say what's here will be lost: "${confirmation}"`)
+  }
+
+  async cancelsRestoring() {
+    await this.driver.cancelRestore()
+  }
+
+  /** Tries to restore the backup they made last, as a later version of the app would have made it. */
+  async triesToRestoreABackupFromANewerVersion() {
+    this.refusal = await this.driver.startRestoring(fromNewerVersion(this.lastBackup()))
+  }
+
+  async isToldTheBackupIsFromANewerVersion() {
+    const refusal = this.refusal
+    ok(refusal, 'The app did not refuse the backup')
+    ok(/newer version/.test(refusal), `The refusal doesn't say the backup is from a newer version: "${refusal}"`)
+  }
+
+  /** The chart on screen says its source PDF isn't stored here, in place of offering to view it. */
+  async seesTheSourcePdfMissing() {
+    deepStrictEqual(await this.driver.sourcePdfStored(), false)
+  }
+
+  /** The chart on screen has its source PDF stored, to view. */
+  async seesTheSourcePdfStored() {
+    deepStrictEqual(await this.driver.sourcePdfStored(), true)
+  }
+
+  /** Reattaches the chart on screen's source PDF, picking the PDF this chart came from. */
+  async reattachesSourcePdf(chart: ChartSpec) {
+    const refusal = await this.driver.reattachSourcePdf(chartPdf(chart))
+    ok(refusal === undefined, `The app refused the PDF: "${refusal}"`)
+  }
+
+  /** Tries to reattach the chart on screen's source PDF, picking the PDF of this chart, which the app may refuse. */
+  async triesToReattachSourcePdf(chart: ChartSpec) {
+    this.refusal = await this.driver.reattachSourcePdf(chartPdf(chart))
+  }
+
+  async isToldItIsNotTheSourcePdf() {
+    const refusal = this.refusal
+    ok(refusal, 'The app did not refuse the PDF')
+    ok(
+      /isn't the PDF this chart was imported from/.test(refusal),
+      `The refusal doesn't say it's another PDF: "${refusal}"`,
+    )
+  }
+
+  private lastBackup() {
+    ok(this.backup, 'The stitcher has not backed up')
+    return this.backup
   }
 
   async couldKeepUsingTheAppWhileItImported() {

@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useState } from 'react'
+import { Dialog } from './Dialog.tsx'
 
 /**
  * A button that deletes something once the stitcher confirms. Deletes can't be undone, so the confirmation is the safeguard.
@@ -66,19 +67,6 @@ export function DeleteButton({
           </Dialog>
         ))}
     </>
-  )
-}
-
-function Dialog({ heading, onCancel, children }: { heading: string; onCancel: () => void; children: ReactNode }) {
-  const dialog = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
-    dialog.current?.showModal()
-  }, [])
-  return (
-    <dialog ref={dialog} className="confirm-dialog" aria-labelledby="delete-dialog-heading" onCancel={onCancel}>
-      <h2 id="delete-dialog-heading">{heading}</h2>
-      {children}
-    </dialog>
   )
 }
 

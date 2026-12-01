@@ -1,5 +1,6 @@
 // The headless core: every behavior lives here, behind commands, and the UI
 // only sends commands and draws the state it subscribes to.
+import { readBackup, writeBackup, type Backup } from './backup.ts'
 import type { Chart } from './chart.ts'
 import type { ReadCharts } from './import/readCharts.ts'
 import {
@@ -13,6 +14,7 @@ import {
   type Project,
 } from './project.ts'
 import type { EntityTable, IDType } from 'dexie'
+import { checkPdf, sha256 } from './pdfFile.ts'
 import { openStorage, type Database } from './storage.ts'
 
 export interface WorkspaceState {
@@ -20,6 +22,8 @@ export interface WorkspaceState {
   projects: ReadonlyMap<string, Project>
   /** The display style used most recently, which new projects start in. */
   displayStyle: DisplayStyle
+  /** The SHA-256 of each source PDF stored here. A restored chart's may be missing, until it's reattached. */
+  storedSourcePdfs: ReadonlySet<string>
 }
 
 export interface Workspace {
@@ -61,6 +65,20 @@ export interface Workspace {
   deleteChart(chartId: string): void
   /** The bytes of a chart's source PDF. */
   sourcePdf(chartId: string): Promise<Uint8Array>
+  /**
+   * Stores a chart's source PDF again, for every chart from it. A file other than the one the chart
+   * was imported from, told by its SHA-256, is refused.
+   */
+  reattachSourcePdf(chartId: string, bytes: Uint8Array): Promise<void>
+  /** A backup file of every chart and project, with their source PDFs only when `includeSourcePdfs` is set. */
+  backUp(options?: { includeSourcePdfs?: boolean }): Promise<Uint8Array>
+  /** Reads a backup file, so what it holds can be shown before restoring it. A file that doesn't check out is refused. */
+  readBackup(bytes: Uint8Array): Promise<Backup>
+  /**
+   * Replaces every chart and project with the backup's. Source PDFs stored here that its charts come
+   * from are kept, even when the backup leaves them out; the rest are removed.
+   */
+  restore(backup: Backup): Promise<void>
   /** Resolves once every change so far is saved. */
   whenSaved(): Promise<void>
 }
@@ -72,6 +90,11 @@ export function listCharts({ charts }: WorkspaceState): Chart[] {
       return Number(a.title === undefined) - Number(b.title === undefined)
     return a.title.localeCompare(b.title)
   })
+}
+
+/** Whether a chart's source PDF is stored here, to view and cut symbols from. */
+export function hasSourcePdf({ storedSourcePdfs }: WorkspaceState, chart: Chart) {
+  return storedSourcePdfs.has(chart.source.pdfSha256)
 }
 
 /** A chart's projects, oldest first. */
@@ -118,9 +141,6 @@ export function percentDone(chart: Chart, project: Project) {
   return stitches === 0 ? 0 : Math.floor((done * 100) / stitches)
 }
 
-/** Far larger than any chart PDF, but small enough that reading one can't exhaust memory. */
-const MAX_PDF_MB = 200
-
 /** Reading a chart takes seconds; a PDF still being read after this is stopped. */
 const READ_TIMEOUT_MS = 60_000
 
@@ -147,8 +167,9 @@ export async function openWorkspace({ database, ...options }: StoredWorkspaceOpt
   const projects = new Map((await storage.projects.toArray()).map((project) => [project.id, project]))
   const savedStyle = (await storage.settings.get(DISPLAY_STYLE_SETTING))?.value
   const displayStyle = isDisplayStyle(savedStyle) ? savedStyle : DEFAULT_DISPLAY_STYLE
+  const storedSourcePdfs = new Set(await storage.sourcePdfs.toCollection().primaryKeys())
   return createWorkspace(options, {
-    state: { charts, projects, displayStyle },
+    state: { charts, projects, displayStyle, storedSourcePdfs },
     save: (before, after) =>
       storage.transaction('rw', storage.charts, storage.projects, storage.settings, async () => {
         await saveChanges(storage.charts, before.charts, after.charts)
@@ -164,7 +185,29 @@ export async function openWorkspace({ database, ...options }: StoredWorkspaceOpt
       await storage.sourcePdfs.delete(pdfSha256)
     },
     sourcePdf: async (pdfSha256) => (await storage.sourcePdfs.get(pdfSha256))?.bytes,
+    replace: (backup) =>
+      // One transaction, so a restore that fails part way leaves everything as it was.
+      storage.transaction('rw', [storage.sourcePdfs, storage.charts, storage.projects, storage.settings], async () => {
+        const stored = await storage.sourcePdfs.toCollection().primaryKeys()
+        const kept = keptSourcePdfs(stored, backup)
+        await storage.sourcePdfs.bulkDelete(stored.filter((pdfSha256) => !kept.includes(pdfSha256)))
+        await storage.sourcePdfs.bulkPut(
+          [...backup.sourcePdfs].map(([pdfSha256, bytes]) => ({ sha256: pdfSha256, bytes })),
+        )
+        await storage.charts.clear()
+        await storage.charts.bulkPut([...backup.charts.values()])
+        await storage.projects.clear()
+        await storage.projects.bulkPut([...backup.projects.values()])
+        await storage.settings.put({ key: DISPLAY_STYLE_SETTING, value: backup.displayStyle })
+        return new Set([...kept, ...backup.sourcePdfs.keys()])
+      }),
   })
+}
+
+/** Which of the source PDFs stored here a restore keeps: those the backup's charts come from. */
+function keptSourcePdfs(stored: readonly string[], { charts }: Backup) {
+  const used = new Set([...charts.values()].map((chart) => chart.source.pdfSha256))
+  return stored.filter((pdfSha256) => used.has(pdfSha256))
 }
 
 /** Saves the records that changed between two states of one kind of record, and deletes those removed. */
@@ -186,13 +229,15 @@ interface Store {
   addSourcePdf(pdfSha256: string, bytes: Uint8Array): Promise<void>
   removeSourcePdf(pdfSha256: string): Promise<void>
   sourcePdf(pdfSha256: string): Promise<Uint8Array | undefined>
+  /** Replaces everything with a backup's, all at once or not at all, and returns the source PDFs then stored. */
+  replace(backup: Backup): Promise<ReadonlySet<string>>
 }
 
 /** A store that keeps everything in memory, so nothing outlives the Workspace. */
 function memoryStore(): Store {
   const sourcePdfs = new Map<string, Uint8Array>()
   return {
-    state: { charts: new Map(), projects: new Map(), displayStyle: DEFAULT_DISPLAY_STYLE },
+    state: { charts: new Map(), projects: new Map(), displayStyle: DEFAULT_DISPLAY_STYLE, storedSourcePdfs: new Set() },
     save: async () => {},
     addSourcePdf: async (pdfSha256, bytes) => {
       sourcePdfs.set(pdfSha256, bytes)
@@ -201,6 +246,12 @@ function memoryStore(): Store {
       sourcePdfs.delete(pdfSha256)
     },
     sourcePdf: async (pdfSha256) => sourcePdfs.get(pdfSha256),
+    replace: async (backup) => {
+      const kept = keptSourcePdfs([...sourcePdfs.keys()], backup)
+      for (const pdfSha256 of [...sourcePdfs.keys()]) if (!kept.includes(pdfSha256)) sourcePdfs.delete(pdfSha256)
+      for (const [pdfSha256, bytes] of backup.sourcePdfs) sourcePdfs.set(pdfSha256, bytes)
+      return new Set(sourcePdfs.keys())
+    },
   }
 }
 
@@ -248,6 +299,9 @@ export function createWorkspace({ readCharts }: WorkspaceOptions, store: Store =
     const before = state
     state = next
     queue(() => store.save(before, next))
+    notify()
+  }
+  const notify = () => {
     for (const listener of listeners) listener(state)
   }
 
@@ -261,10 +315,7 @@ export function createWorkspace({ readCharts }: WorkspaceOptions, store: Store =
     },
     async importPdf(bytes, { titles = [] } = {}) {
       if (titles.some(isBlank)) throw new Error(EMPTY_TITLE)
-      if (!isPdf(bytes)) throw new Error("This file isn't a PDF")
-      if (bytes.length > MAX_PDF_MB * 1024 * 1024) {
-        throw new Error(`This PDF is too large to import (over ${MAX_PDF_MB} MB)`)
-      }
+      checkPdf(bytes)
       const parsed = await readWithTimeout(readCharts, bytes)
       if (parsed.length === 0) throw new Error('No chart found in this PDF')
       const pdfSha256 = await sha256(bytes)
@@ -281,7 +332,7 @@ export function createWorkspace({ readCharts }: WorkspaceOptions, store: Store =
         })
         return id
       })
-      update({ ...state, charts })
+      update({ ...state, charts, storedSourcePdfs: new Set(state.storedSourcePdfs).add(pdfSha256) })
       // An import is done once it's stored, so closing the app straight after keeps it.
       await saved
       return ids[0]
@@ -386,7 +437,13 @@ export function createWorkspace({ readCharts }: WorkspaceOptions, store: Store =
       // After the chart, so a saved chart's source PDF is always there.
       const { pdfSha256 } = chart.source
       const stillUsed = [...charts.values()].some((other) => other.source.pdfSha256 === pdfSha256)
-      if (!stillUsed) queue(() => store.removeSourcePdf(pdfSha256))
+      if (!stillUsed) {
+        queue(() => store.removeSourcePdf(pdfSha256))
+        const storedSourcePdfs = new Set(state.storedSourcePdfs)
+        storedSourcePdfs.delete(pdfSha256)
+        state = { ...state, storedSourcePdfs }
+        notify()
+      }
     },
     async sourcePdf(chartId) {
       const chart = state.charts.get(chartId)
@@ -394,6 +451,50 @@ export function createWorkspace({ readCharts }: WorkspaceOptions, store: Store =
       const bytes = await store.sourcePdf(chart.source.pdfSha256)
       if (!bytes) throw new Error("This chart's source PDF isn't stored")
       return bytes
+    },
+    async reattachSourcePdf(chartId, bytes) {
+      const chart = state.charts.get(chartId)
+      if (!chart) throw new Error('No such chart')
+      checkPdf(bytes)
+      const { pdfSha256 } = chart.source
+      if ((await sha256(bytes)) !== pdfSha256) {
+        throw new Error("This isn't the PDF this chart was imported from, so it wasn't attached")
+      }
+      queue(() => store.addSourcePdf(pdfSha256, bytes.slice()))
+      update({ ...state, storedSourcePdfs: new Set(state.storedSourcePdfs).add(pdfSha256) })
+      await saved
+    },
+    async backUp({ includeSourcePdfs = false } = {}) {
+      // A source PDF imported a moment ago may still be on its way into the store. A failed save
+      // doesn't stop a backup, which is made from what's open.
+      await saved.catch(() => {})
+      const { charts, projects, displayStyle } = state
+      const sourcePdfs = new Map<string, Uint8Array>()
+      if (includeSourcePdfs) {
+        for (const { source } of charts.values()) {
+          if (sourcePdfs.has(source.pdfSha256)) continue
+          const bytes = await store.sourcePdf(source.pdfSha256)
+          if (bytes) sourcePdfs.set(source.pdfSha256, bytes)
+        }
+      }
+      return writeBackup({ charts, projects, displayStyle, sourcePdfs })
+    },
+    readBackup(bytes) {
+      return readBackup(bytes)
+    },
+    async restore(backup) {
+      const restoring = saved.then(() => store.replace(backup))
+      // A restore that fails changes nothing, so the saves after it still go ahead.
+      saved = restoring.then(
+        () => {},
+        () => {},
+      )
+      const storedSourcePdfs = await restoring
+      // Marks made before the restore were on projects it replaced.
+      histories.clear()
+      const { charts, projects, displayStyle } = backup
+      state = { charts, projects, displayStyle, storedSourcePdfs }
+      notify()
     },
     whenSaved() {
       return saved
@@ -405,18 +506,6 @@ const EMPTY_TITLE = "A chart's title can't be empty"
 
 function isBlank(title: string) {
   return title.trim() === ''
-}
-
-// PDF readers accept the header anywhere in the first 1024 bytes.
-function isPdf(bytes: Uint8Array) {
-  const start = new TextDecoder('latin1').decode(bytes.subarray(0, 1024))
-  return start.includes('%PDF-')
-}
-
-async function sha256(bytes: Uint8Array) {
-  // A copy, since the bytes may sit on a SharedArrayBuffer, which digest refuses.
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes.slice()))
-  return Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
 async function readWithTimeout(readCharts: ReadCharts, bytes: Uint8Array) {
