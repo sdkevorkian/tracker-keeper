@@ -1,5 +1,5 @@
 import { useRef, useState, type ChangeEvent } from 'react'
-import type { Backup } from '../workspace/backup.ts'
+import { checkBackupSize, type Backup } from '../workspace/backup.ts'
 import type { Workspace } from '../workspace/workspace.ts'
 import { Dialog } from './Dialog.tsx'
 
@@ -69,6 +69,8 @@ export function BackupAndRestore({ workspace }: { workspace: Workspace }) {
     event.target.value = ''
     if (!file) return
     void run('Reading backup…', async () => {
+      // Before reading it, so a file far too large is refused rather than exhausting memory.
+      checkBackupSize(file.size)
       setConfirming(await workspace.readBackup(new Uint8Array(await file.arrayBuffer())))
       return undefined
     })

@@ -6,11 +6,11 @@ export const MAX_PDF_MB = 200
 /** Far more pages than any chart PDF, so a PDF claiming more can't keep import busy for ages. */
 export const MAX_PAGES = 500
 
-/** Refuses bytes that aren't a PDF, or are too large to take in. */
-export function checkPdf(bytes: Uint8Array) {
+/** Refuses bytes that aren't a PDF, or are too large to take in. `action` names the taking in, for the refusal. */
+export function checkPdf(bytes: Uint8Array, action: 'import' | 'restore' = 'import') {
   if (!isPdf(bytes)) throw new Error("This file isn't a PDF")
   if (bytes.length > MAX_PDF_MB * 1024 * 1024) {
-    throw new Error(`This PDF is too large to import (over ${MAX_PDF_MB} MB)`)
+    throw new Error(`This PDF is too large to ${action} (over ${MAX_PDF_MB} MB)`)
   }
 }
 

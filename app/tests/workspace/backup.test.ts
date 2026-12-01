@@ -2,6 +2,8 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb'
 import { expect, test } from 'vitest'
+import { checkBackupSize, writeBackup } from '../../src/workspace/backup.ts'
+import { checkPdf } from '../../src/workspace/pdfFile.ts'
 import { openWorkspace, type Workspace } from '../../src/workspace/workspace.ts'
 import { readChartsInProcess } from '../../src/workspace/import/readCharts.ts'
 import { buildChartPdf } from '../support/chartPdf.ts'
@@ -295,4 +297,41 @@ test('files in a backup that its format does not name are ignored', async () => 
   await restoreInto(newDevice, backup)
 
   expect(contents(newDevice)).toEqual(contents(workspace))
+})
+
+const MB = 1024 * 1024
+
+/** Bytes that claim to be `size` long, so size limits can be tested without allocating gigabytes. */
+function claimingSize(size: number) {
+  const bytes = new Uint8Array(8)
+  Object.defineProperty(bytes, 'byteLength', { value: size })
+  Object.defineProperty(bytes, 'length', { value: size })
+  return bytes
+}
+
+test('a backup file over 2 GB is refused from its size alone, before it is read', () => {
+  expect(() => checkBackupSize(2048 * MB)).not.toThrow()
+  expect(() => checkBackupSize(2048 * MB + 1)).toThrow(/too large to restore. Nothing has been changed/)
+})
+
+test('a backup that would be too large to restore is not made', async () => {
+  const { workspace } = await stitchedWorkspace()
+  const { charts, projects, displayStyle } = workspace.state
+  const [chart] = charts.values()
+
+  expect(() =>
+    writeBackup({
+      charts,
+      projects,
+      displayStyle,
+      sourcePdfs: new Map([[chart.source.pdfSha256, claimingSize(2048 * MB)]]),
+    }),
+  ).toThrow(/too large to restore \(over 2 GB\), so it wasn't made. Back up without chart PDFs instead/)
+})
+
+test("a source PDF too large to restore says so, rather than that it's too large to import", () => {
+  const pdf = claimingSize(201 * MB)
+  pdf.set(strToU8('%PDF-'))
+
+  expect(() => checkPdf(pdf, 'restore')).toThrow('This PDF is too large to restore (over 200 MB)')
 })

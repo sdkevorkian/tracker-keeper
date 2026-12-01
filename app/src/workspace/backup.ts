@@ -65,7 +65,15 @@ const MB = 1024 * 1024
 const NOTHING_CHANGED = 'Nothing has been changed.'
 const NOT_A_BACKUP = `This file isn't a tracker-keeper backup. Pick the .zip file that Back up made. ${NOTHING_CHANGED}`
 
-/** Writes a backup file. */
+/**
+ * Refuses a backup file of `bytes` bytes as too large to restore, so a file can be refused before it's read into
+ * memory.
+ */
+export function checkBackupSize(bytes: number) {
+  if (bytes > MAX_BACKUP_MB * MB) throw tooLarge()
+}
+
+/** Writes a backup file, refusing one that would be too large to restore. */
 export function writeBackup({ charts, projects, displayStyle, sourcePdfs }: Backup): Uint8Array {
   const chartList = [...charts.values()]
   const projectList = [...projects.values()]
@@ -83,12 +91,24 @@ export function writeBackup({ charts, projects, displayStyle, sourcePdfs }: Back
   projectList.forEach((project, n) => (files[progressFile(n)] = project.progress))
   // PDFs are compressed already, so stored as they are.
   pdfList.forEach(([, bytes], n) => (files[pdfFile(n)] = [bytes, { level: 0 }]))
-  return zipSync(files, { level: 6 })
+  // The limits readBackup holds a backup to, checked before zipping, so a backup that can't be restored is never made.
+  const fileCount = 1 + chartList.length + projectList.length + pdfList.length
+  const unpacked = [
+    files[MANIFEST] as Uint8Array,
+    ...chartList.map(({ cells }) => cells),
+    ...projectList.map(({ progress }) => progress),
+    ...pdfList.map(([, bytes]) => bytes),
+  ].reduce((total, file) => total + file.byteLength, 0)
+  const tooLargeToMake = () => tooLargeToBackUp(pdfList.length > 0)
+  if (fileCount > MAX_FILES || unpacked > MAX_UNPACKED_MB * MB) throw tooLargeToMake()
+  const backup = zipSync(files, { level: 6 })
+  if (backup.length > MAX_BACKUP_MB * MB) throw tooLargeToMake()
+  return backup
 }
 
 /** Reads a backup file, refusing it, with a reason for the stitcher, unless every part of it checks out. */
 export async function readBackup(bytes: Uint8Array): Promise<Backup> {
-  if (bytes.length > MAX_BACKUP_MB * MB) throw tooLarge()
+  checkBackupSize(bytes.length)
   let files = 0
   let unpacked = 0
   const { [MANIFEST]: manifestBytes } = unzip(bytes, (file) => {
@@ -147,7 +167,7 @@ export async function readBackup(bytes: Uint8Array): Promise<Backup> {
   for (const [n, pdfSha256] of pdfs.entries()) {
     const pdf = fileOf(pdfFile(n))
     try {
-      checkPdf(pdf)
+      checkPdf(pdf, 'restore')
     } catch (refused) {
       throw new Error(
         `A chart PDF in this backup can't be restored. ${(refused as Error).message}. ${NOTHING_CHANGED}`,
@@ -196,6 +216,15 @@ class BackupRefused extends Error {}
 
 function tooLarge() {
   return new BackupRefused(`This backup is too large to restore. ${NOTHING_CHANGED}`)
+}
+
+function tooLargeToBackUp(withSourcePdfs: boolean) {
+  const limit = `over ${MAX_BACKUP_MB / 1024} GB`
+  return new Error(
+    withSourcePdfs
+      ? `This backup would be too large to restore (${limit}), so it wasn't made. Back up without chart PDFs instead.`
+      : `This backup would be too large to restore (${limit}), so it wasn't made.`,
+  )
 }
 
 /** Refuses the backup, naming the part that didn't check out, for anyone looking into why. */
