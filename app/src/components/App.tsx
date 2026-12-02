@@ -36,6 +36,29 @@ function preferredTheme(): Theme {
   return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
 }
 
+/** Tells the stitcher their latest changes are only on this page, until a save succeeds. */
+function SaveErrorNotice({ reason, workspace }: { reason: string; workspace: Workspace }) {
+  const [retrying, setRetrying] = useState(false)
+  async function retry() {
+    setRetrying(true)
+    // A failure shows in the notice, which stays.
+    await workspace.retrySave().catch(() => {})
+    setRetrying(false)
+  }
+  return (
+    <div role="alert" className="browser-notice save-error">
+      <p>
+        Your latest changes couldn't be saved ({reason}). They're still on this page, and every change tries to save
+        them again. Don't close the page: free some disk space and try again, or <a href={backupHref}>back up</a> to
+        keep them.
+      </p>
+      <button type="button" className="button" onClick={retry} disabled={retrying}>
+        Try again
+      </button>
+    </div>
+  )
+}
+
 function App({ workspace }: { workspace: Workspace }) {
   const [theme, setTheme] = useState<Theme>(preferredTheme)
   const otherTheme = theme === 'dark' ? 'light' : 'dark'
@@ -112,6 +135,7 @@ function App({ workspace }: { workspace: Workspace }) {
           tracker-keeper only works in Chrome and Edge. Please use Chrome or Edge to open it.
         </p>
       )}
+      {state.saveError && <SaveErrorNotice reason={state.saveError} workspace={workspace} />}
       <main>
         <div className="app-header">
           <h1>tracker-keeper</h1>

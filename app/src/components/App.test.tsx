@@ -1,9 +1,12 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { IDBFactory, IDBKeyRange } from 'fake-indexeddb'
 import { afterEach, expect, test, vi } from 'vitest'
 import App from './App.tsx'
-import { createWorkspace } from '../workspace/workspace.ts'
+import { backupHref } from './route.ts'
+import { createWorkspace, openWorkspace } from '../workspace/workspace.ts'
 import { readChartsInProcess, type ReadCharts } from '../workspace/import/readCharts.ts'
 import { buildChartPdf } from '../../tests/support/chartPdf.ts'
+import { failWrites } from '../../tests/support/failWrites.ts'
 
 afterEach(() => {
   cleanup()
@@ -21,9 +24,9 @@ function openIn(
   render(<App workspace={createWorkspace({ readCharts })} />)
 }
 
-/** A one-row chart PDF of `width` stitches. */
-function chartFile(width: number) {
-  const pdf = buildChartPdf({
+/** The bytes of a one-row chart PDF of `width` stitches. */
+function chartPdf(width: number) {
+  return buildChartPdf({
     fonts: { StitchSymbols: { glyphs: { 0x41: 'square' } } },
     symbols: { '#': { font: 'StitchSymbols', code: 0x41 } },
     pages: [
@@ -34,7 +37,11 @@ function chartFile(width: number) {
       },
     ],
   })
-  return new File([pdf.slice()], 'chart.pdf', { type: 'application/pdf' })
+}
+
+/** A one-row chart PDF of `width` stitches, as a file the stitcher picks. */
+function chartFile(width: number) {
+  return new File([chartPdf(width).slice()], 'chart.pdf', { type: 'application/pdf' })
 }
 
 test('a stitcher on Firefox is told to use Chrome or Edge', () => {
@@ -157,4 +164,33 @@ test('renaming a chart to a blank title is refused with a message, and the chart
   expect(within(dialog).getByRole('alert').textContent).toBe("A chart's title can't be empty")
   expect(screen.getByRole('dialog', { name: 'Rename Winter Owl' })).toBe(dialog)
   expect(screen.getByRole('link', { name: 'Winter Owl' })).toBeTruthy()
+})
+
+test('a stitcher whose changes could not be saved is told, and can try again', async () => {
+  const workspace = await openWorkspace({
+    readCharts: readChartsInProcess,
+    database: { indexedDB: new IDBFactory(), IDBKeyRange },
+  })
+  const chartId = await workspace.importPdf(chartPdf(2))
+  const projectId = workspace.startProject(chartId)
+  await workspace.whenSaved()
+  vi.stubGlobal('navigator', { userAgentData: { brands: [{ brand: 'Chromium', version: '141' }] } })
+  render(<App workspace={workspace} />)
+  const stopFailing = failWrites('projects')
+  try {
+    act(() => workspace.renameProject(projectId, 'Gift for Mum'))
+
+    const notice = await screen.findByRole('alert')
+    expect(notice.textContent).toMatch(/couldn't be saved/i)
+    expect(
+      within(notice)
+        .getByRole('link', { name: /back up/i })
+        .getAttribute('href'),
+    ).toBe(backupHref)
+
+    fireEvent.click(within(notice).getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  } finally {
+    stopFailing()
+  }
 })

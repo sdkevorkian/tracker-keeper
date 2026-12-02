@@ -24,6 +24,11 @@ export interface WorkspaceState {
   displayStyle: DisplayStyle
   /** The SHA-256 of each source PDF stored here. A restored chart's may be missing, until it's reattached. */
   storedSourcePdfs: ReadonlySet<string>
+  /**
+   * Why the latest changes couldn't be saved, such as the disk being full, until a save succeeds. Until
+   * then they are only on the open page, and every later change tries to save them again.
+   */
+  saveError?: string
 }
 
 export interface Workspace {
@@ -79,7 +84,9 @@ export interface Workspace {
    * from are kept, even when the backup leaves them out; the rest are removed.
    */
   restore(backup: Backup): Promise<void>
-  /** Resolves once every change so far is saved. */
+  /** Tries again to save changes whose save failed. Rejects, saying why, if it fails again. */
+  retrySave(): Promise<void>
+  /** Resolves once every change so far is saved. Rejects if the latest save failed. */
   whenSaved(): Promise<void>
 }
 
@@ -271,7 +278,10 @@ interface History {
 /** A Workspace. Without `store` it starts empty and keeps nothing once it's gone. */
 export function createWorkspace({ readCharts }: WorkspaceOptions, store: Store = memoryStore()): Workspace {
   let state = store.state
+  /** The state as the store holds it. Each save stores what changed since, so a change whose save failed goes with the next. */
+  let stored = state
   const listeners = new Set<(state: WorkspaceState) => void>()
+  /** Settles once every save queued so far is done, and rejects if the last one failed. */
   let saved = Promise.resolve()
   // Kept only while the app is open: a reload starts every project with nothing to undo.
   const histories = new Map<string, History>()
@@ -291,14 +301,40 @@ export function createWorkspace({ readCharts }: WorkspaceOptions, store: Store =
     if (!project) throw new Error('No such project')
     return project
   }
-  /** Saves are made one after another, in the order of the changes. */
-  const queue = (save: () => Promise<void>) => (saved = saved.then(save))
+  /**
+   * Saves are made one after another, in the order of the changes. One that fails doesn't stop those
+   * after it. Returns this save's own outcome.
+   */
+  const queue = <T>(save: () => Promise<T>): Promise<T> => {
+    const saving = saved.catch(() => {}).then(save)
+    saved = saving.then(() => {})
+    // Whoever waits on a save handles its failure, and saveError tells the stitcher about the rest.
+    saving.catch(() => {})
+    saved.catch(() => {})
+    return saving
+  }
+  /** Saves everything changed since the store last caught up with the state. */
+  const saveState = async () => {
+    const next = state
+    try {
+      await store.save(stored, next)
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : String(error))
+      throw error
+    }
+    stored = next
+    setSaveError(undefined)
+  }
+  const setSaveError = (saveError: string | undefined) => {
+    if (state.saveError === saveError) return
+    state = { ...state, saveError }
+    notify()
+  }
 
   // Every command changes state through here, so every change is saved without code of its own.
   const update = (next: WorkspaceState) => {
-    const before = state
     state = next
-    queue(() => store.save(before, next))
+    queue(saveState)
     notify()
   }
   const notify = () => {
@@ -319,8 +355,8 @@ export function createWorkspace({ readCharts }: WorkspaceOptions, store: Store =
       const parsed = await readWithTimeout(readCharts, bytes)
       if (parsed.length === 0) throw new Error('No chart found in this PDF')
       const pdfSha256 = await sha256(bytes)
-      // Before the charts, so a saved chart's source PDF is always there.
-      queue(() => store.addSourcePdf(pdfSha256, bytes.slice()))
+      // Before the charts, so a saved chart's source PDF is always there. One that can't be stored refuses the import.
+      await queue(() => store.addSourcePdf(pdfSha256, bytes.slice()))
       const charts = new Map(state.charts)
       const ids = parsed.map(({ sourcePages, ...chart }, i) => {
         const id = crypto.randomUUID()
@@ -460,9 +496,9 @@ export function createWorkspace({ readCharts }: WorkspaceOptions, store: Store =
       if ((await sha256(bytes)) !== pdfSha256) {
         throw new Error("This isn't the PDF this chart was imported from, so it wasn't attached")
       }
-      queue(() => store.addSourcePdf(pdfSha256, bytes.slice()))
-      update({ ...state, storedSourcePdfs: new Set(state.storedSourcePdfs).add(pdfSha256) })
-      await saved
+      await queue(() => store.addSourcePdf(pdfSha256, bytes.slice()))
+      state = { ...state, storedSourcePdfs: new Set(state.storedSourcePdfs).add(pdfSha256) }
+      notify()
     },
     async backUp({ includeSourcePdfs = false } = {}) {
       // A source PDF imported a moment ago may still be on its way into the store. A failed save
@@ -483,18 +519,19 @@ export function createWorkspace({ readCharts }: WorkspaceOptions, store: Store =
       return readBackup(bytes)
     },
     async restore(backup) {
-      const restoring = saved.then(() => store.replace(backup))
-      // A restore that fails changes nothing, so the saves after it still go ahead.
-      saved = restoring.then(
-        () => {},
-        () => {},
-      )
-      const storedSourcePdfs = await restoring
-      // Marks made before the restore were on projects it replaced.
-      histories.clear()
-      const { charts, projects, displayStyle } = backup
-      state = { charts, projects, displayStyle, storedSourcePdfs }
-      notify()
+      // A restore that fails changes nothing, here or in the store.
+      await queue(async () => {
+        const storedSourcePdfs = await store.replace(backup)
+        // Marks made before the restore were on projects it replaced.
+        histories.clear()
+        const { charts, projects, displayStyle } = backup
+        // Everything is in the store now, including changes whose save had failed, which the backup replaced.
+        state = stored = { charts, projects, displayStyle, storedSourcePdfs }
+        notify()
+      })
+    },
+    retrySave() {
+      return queue(saveState)
     },
     whenSaved() {
       return saved
