@@ -1,4 +1,9 @@
-.browser-notice {
+.banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  flex-wrap: wrap;
   margin: 0;
   padding: 12px 20px;
   background: #fff3cd;
@@ -6,6 +11,10 @@
   border-bottom: 1px solid #e6cf8a;
   font-weight: 600;
   text-align: center;
+}
+
+.banner p {
+  margin: 0;
 }
 
 main {
@@ -425,16 +434,4 @@ kbd {
 
 .backup-help li {
   margin-bottom: 4px;
-}
-
-.save-error {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.save-error p {
-  margin: 0;
 }

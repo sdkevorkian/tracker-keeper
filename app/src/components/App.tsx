@@ -12,6 +12,7 @@ import {
   type WorkspaceState,
 } from '../workspace/workspace.ts'
 import { BackupAndRestore } from './BackupAndRestore.tsx'
+import { Banner } from './Banner.tsx'
 import { ChartLibrary, type ListedChart } from './ChartLibrary.tsx'
 import { ChartView } from './ChartView.tsx'
 import { DeleteButton } from './DeleteButton.tsx'
@@ -46,16 +47,16 @@ function SaveErrorNotice({ reason, workspace }: { reason: string; workspace: Wor
     setRetrying(false)
   }
   return (
-    <div role="alert" className="browser-notice save-error">
-      <p>
-        Your latest changes couldn't be saved ({reason}). They're still on this page, and every change tries to save
-        them again. Don't close the page: free some disk space and try again, or <a href={backupHref}>back up</a> to
-        keep them.
-      </p>
-      <button type="button" className="button" onClick={retry} disabled={retrying}>
-        Try again
-      </button>
-    </div>
+    <Banner
+      actions={
+        <button type="button" className="button" onClick={retry} disabled={retrying}>
+          Try again
+        </button>
+      }
+    >
+      Your latest changes couldn't be saved ({reason}). They're still on this page, and every change tries to save them
+      again. Don't close the page: free some disk space and try again, or <a href={backupHref}>back up</a> to keep them.
+    </Banner>
   )
 }
 
@@ -131,9 +132,7 @@ function App({ workspace }: { workspace: Workspace }) {
   return (
     <>
       {!isSupportedBrowser() && (
-        <p role="alert" className="browser-notice">
-          tracker-keeper only works in Chrome and Edge. Please use Chrome or Edge to open it.
-        </p>
+        <Banner>tracker-keeper only works in Chrome and Edge. Please use Chrome or Edge to open it.</Banner>
       )}
       {state.saveError && <SaveErrorNotice reason={state.saveError} workspace={workspace} />}
       <main>
